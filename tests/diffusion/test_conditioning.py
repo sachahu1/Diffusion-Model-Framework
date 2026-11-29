@@ -1,6 +1,15 @@
 import pytest
 import torch
+from torch.utils.data import TensorDataset
 
+from diffusion_models.core.schemas import (
+  LogConfiguration,
+  TrainingConfiguration,
+)
+from diffusion_models.diffusion.conditioning import (
+  CELEBA_ATTRIBUTES,
+  AttributeConditioning,
+)
 from diffusion_models.diffusion.diffusers.beta_schedulers import (
   LinearBetaScheduler,
 )
@@ -11,6 +20,7 @@ from diffusion_models.diffusion.diffusers.gaussian_diffuser import (
 from diffusion_models.diffusion.models.SmallAttentionUnet import (
   SmallAttentionUnet,
 )
+from diffusion_models.diffusion.trainer import DiffusionTrainer
 
 
 def _model(diffuser=None, num_attributes=40):
@@ -22,6 +32,57 @@ def _model(diffuser=None, num_attributes=40):
     num_res_blocks=1,
     num_attributes=num_attributes,
   )
+
+
+def _index(name):
+  return CELEBA_ATTRIBUTES.index(name)
+
+
+def test_parse_everyday_words_and_negation():
+  condition = AttributeConditioning().parse("Glasses, blonde and man; no beard")
+  expected = torch.zeros(40)
+  expected[_index("Eyeglasses")] = 1
+  expected[_index("Blond_Hair")] = 1
+  expected[_index("Male")] = 1
+  expected[_index("No_Beard")] = 1  # "no beard": No_Beard is set
+  assert torch.equal(condition, expected)
+
+
+def test_parse_antonyms_and_celeba_names():
+  condition = AttributeConditioning().parse("woman, not Wearing_Hat, old")
+  assert condition[_index("Male")] == -1
+  assert condition[_index("Wearing_Hat")] == -1
+  assert condition[_index("Young")] == -1
+
+
+def test_parse_errors():
+  conditioning = AttributeConditioning()
+  with pytest.raises(ValueError, match="Did you mean.*glasses"):
+    conditioning.parse("glases")
+  with pytest.raises(ValueError, match="Contradictory"):
+    conditioning.parse("glasses, no glasses")
+  with pytest.raises(ValueError, match="not conditioned on"):
+    AttributeConditioning(["Male"]).parse("glasses")
+
+
+def test_subset_of_attributes():
+  conditioning = AttributeConditioning(["Male", "Eyeglasses"])
+  assert conditioning.parse("glasses").tolist() == [0, 1]
+  labels = torch.zeros(1, 40, dtype=torch.long)
+  labels[0, _index("Male")] = 1
+  assert conditioning.encode(labels).tolist() == [[1.0, -1.0]]
+
+
+def test_train_labels_hide_attributes():
+  conditioning = AttributeConditioning(uncond_prob=0.5)
+  labels = torch.randint(0, 2, (2000, 40))
+  conditions = conditioning.train_labels(labels)
+  hidden = conditions == 0
+  # Every unhidden entry is the dataset's label.
+  assert torch.equal(conditions[~hidden] > 0, labels[~hidden] > 0)
+  assert (hidden.all(dim=1).float().mean() - 0.5).abs() < 0.1
+  # Samples keep very different fractions of their attributes.
+  assert hidden[~hidden.all(dim=1)].float().mean(dim=1).std() > 0.2
 
 
 def test_unspecified_attributes_are_unconditional():
@@ -71,3 +132,47 @@ def test_guidance_extrapolates_from_the_unconditional_output(diffuser):
       torch.randn(2, 3, 8, 8), labels=labels, guidance_scale=2.0
     )
   assert samples[-1].shape == (2, 3, 8, 8)
+
+
+def test_training_step_uses_the_attributes(tmp_path):
+  model = _model()
+  conditioning = AttributeConditioning()
+  labels = torch.randint(0, 2, (8, 40))
+  trainer = DiffusionTrainer(
+    model=model,
+    dataset=TensorDataset(torch.randn(8, 3, 8, 8), labels),
+    optimizer=torch.optim.AdamW(model.parameters(), lr=1e-3),
+    training_configuration=TrainingConfiguration(
+      training_name="test",
+      batch_size=4,
+      learning_rate=1e-3,
+      number_of_epochs=1,
+      num_workers=0,
+    ),
+    log_configuration=LogConfiguration(number_of_images=2, image_rate=1),
+    device="cpu",
+    output_directory=tmp_path,
+    conditioning=conditioning,
+  )
+  trainer.train()
+  # The conditioning path received gradients.
+  assert model.label_mlp[-1].weight.abs().sum() > 0
+
+
+def test_trainer_checks_the_model_matches_the_conditioning(tmp_path):
+  with pytest.raises(ValueError, match="num_attributes"):
+    DiffusionTrainer(
+      model=_model(num_attributes=None),
+      dataset=TensorDataset(torch.randn(8, 3, 8, 8), torch.zeros(8, 40)),
+      optimizer=torch.optim.AdamW(_model().parameters()),
+      training_configuration=TrainingConfiguration(
+        training_name="test",
+        batch_size=4,
+        learning_rate=1e-3,
+        number_of_epochs=1,
+        num_workers=0,
+      ),
+      device="cpu",
+      output_directory=tmp_path,
+      conditioning=AttributeConditioning(),
+    )

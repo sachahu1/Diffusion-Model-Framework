@@ -8,6 +8,7 @@ from torch.utils.data import Dataset
 
 from diffusion_models.core.losses import LossOutput
 from diffusion_models.core.trainer import BaseTrainer
+from diffusion_models.diffusion.conditioning import AttributeConditioning
 from diffusion_models.diffusion.models.base_diffusion_model import (
   BaseDiffusionModel,
 )
@@ -42,6 +43,7 @@ class DiffusionTrainer(BaseTrainer):
     resume_from: Optional[Union[str, pathlib.Path]] = None,
     evaluation_configuration: Optional[EvaluationConfiguration] = None,
     evaluation_dataset: Optional[Dataset] = None,
+    conditioning: Optional[AttributeConditioning] = None,
   ):
     """A diffusion trainer framework.
 
@@ -75,6 +77,7 @@ class DiffusionTrainer(BaseTrainer):
         tensorboard. Needs the ``evaluation`` extra.
       evaluation_dataset: The real reference images for the evaluation,
         ideally a held-out split.
+      conditioning: Trains a conditional model on the attribute labels.
     """
     super().__init__(
       model=model,
@@ -98,6 +101,17 @@ class DiffusionTrainer(BaseTrainer):
     self.reverse_transforms = reverse_transforms
     """A set of reverse transforms."""
     self._image_shape = dataset[0][0].shape
+    self._dataset = dataset
+    self.conditioning = conditioning
+    """Maps the dataset's attribute labels to the model's conditions, if any."""
+    if (
+      conditioning is not None
+      and getattr(model, "num_attributes", None) != conditioning.num_attributes
+    ):
+      raise ValueError(
+        f"Conditioning on {conditioning.num_attributes} attributes needs a "
+        "model built with the same `num_attributes`."
+      )
 
     self.evaluation_configuration = evaluation_configuration
     """The FID/KID evaluation settings."""
@@ -124,10 +138,16 @@ class DiffusionTrainer(BaseTrainer):
       )
 
   def training_step(self, batch: Any) -> LossOutput:
-    images, _ = batch
+    images, labels = batch
     images = images.to(self.device)
     noisy_images, noise, timesteps = self.model.diffuse(images=images)
-    prediction = self._train_model(self.to_device(noisy_images), timesteps)
+    if self.conditioning is not None:
+      conditions = self.conditioning.train_labels(labels.to(self.device))
+      prediction = self._train_model(
+        self.to_device(noisy_images), timesteps, conditions
+      )
+    else:
+      prediction = self._train_model(self.to_device(noisy_images), timesteps)
     target = self.model.diffuser.get_target(images, noise, timesteps)
     weights = self.model.diffuser.loss_weights(timesteps)
     if weights is None:
@@ -220,10 +240,25 @@ class DiffusionTrainer(BaseTrainer):
       ),
       device=self.device,
     )
+    condition = {}
+    if self.conditioning is not None:
+      # The attributes of the first images of the dataset, all specified.
+      labels = self.conditioning.encode(
+        torch.stack(
+          [
+            torch.as_tensor(self._dataset[i][1])
+            for i in range(len(noise))
+          ]
+        )
+      ).to(self.device)
+      condition = {
+        "labels": labels,
+        "guidance_scale": self.conditioning.guidance_scale,
+      }
     # EMA weights when available; the last step is the sample.
     trajectory = (
       self.ema.model if self.ema is not None else self.model
-    ).denoise(noise)
+    ).denoise(noise, **condition)
     epoch = global_step // len(self.dataloader)
 
     def to_pictures(images: torch.Tensor) -> torch.Tensor:

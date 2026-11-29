@@ -25,6 +25,7 @@ from torchvision import datasets
 from torchvision.transforms import v2
 
 from diffusion_models.autoencoders.base import BaseAutoencoder
+from diffusion_models.diffusion.conditioning import AttributeConditioning
 from diffusion_models.diffusion.trainer import DiffusionTrainer
 from diffusion_models.latent.trainer import LatentDiffusionTrainer
 from diffusion_models.diffusion.models.SimpleUnet import SimpleUnet
@@ -62,6 +63,7 @@ def train(
   evaluation: Optional[EvaluationConfiguration] = None,
   eval_dataset: Optional[datasets.VisionDataset] = None,
   autoencoder: Optional[BaseAutoencoder] = None,
+  conditioning: Optional[AttributeConditioning] = None,
 ) -> None:
   """Instantiated by hydra-zen from the config, then run."""
   # The raw (uninstantiated) config is the source of truth for the run.
@@ -100,6 +102,7 @@ def train(
     resume_from=resume_from,
     evaluation_configuration=evaluation,
     evaluation_dataset=eval_dataset,
+    conditioning=conditioning,
   )
   trainer.train()
 
