@@ -90,6 +90,11 @@ class DiffusionTrainer(BaseTrainer):
     self.model: BaseDiffusionModel
     self.loss_function = loss_function
     """The loss function to use."""
+    if (
+      getattr(model.diffuser, "min_snr_gamma", None) is not None
+      and getattr(loss_function, "func", loss_function) is not F.mse_loss
+    ):
+      raise ValueError("min_snr_gamma weights the squared error: use mse_loss.")
     self.reverse_transforms = reverse_transforms
     """A set of reverse transforms."""
     self._image_shape = dataset[0][0].shape
@@ -124,8 +129,17 @@ class DiffusionTrainer(BaseTrainer):
     noisy_images, noise, timesteps = self.model.diffuse(images=images)
     prediction = self._train_model(self.to_device(noisy_images), timesteps)
     target = self.model.diffuser.get_target(images, noise, timesteps)
-    loss = self.loss_function(target, prediction)
-    return LossOutput(loss=loss, metrics={"Loss": loss.detach()})
+    weights = self.model.diffuser.loss_weights(timesteps)
+    if weights is None:
+      loss = self.loss_function(target, prediction)
+      return LossOutput(loss=loss, metrics={"Loss": loss.detach()})
+    errors = (prediction.float() - target.float()).square().flatten(1).mean(1)
+    loss = (weights * errors).mean()
+    # The unweighted error stays comparable with runs without weighting.
+    return LossOutput(
+      loss=loss,
+      metrics={"Loss": loss.detach(), "MSE": errors.mean().detach()},
+    )
 
   def checkpoint_fields(self) -> Dict[str, Any]:
     diffuser = self.model.diffuser

@@ -55,6 +55,7 @@ class DdimDiffuser(BaseDiffuser):
     clip_value: Optional[float] = 1.0,
     eta: float = 0.0,
     timestep_power: float = 1.0,
+    min_snr_gamma: Optional[float] = None,
   ):
     """Initializes the class instance.
 
@@ -72,6 +73,7 @@ class DdimDiffuser(BaseDiffuser):
         with ``u`` uniform, so ``1`` is uniform and ``2`` favours low noise
         (density proportional to ``1/sqrt(t)``). The weak latent directions only
         become visible at low noise, where uniform sampling spends few steps.
+      min_snr_gamma: The Min-SNR loss weighting clamp, usually ``5``.
 
     """
     super().__init__(beta_scheduler, prediction_type, clip_value)
@@ -82,6 +84,9 @@ class DdimDiffuser(BaseDiffuser):
       raise ValueError(
         f"timestep_power must be positive, got {timestep_power}."
       )
+    if min_snr_gamma is not None and min_snr_gamma <= 0:
+      raise ValueError(f"min_snr_gamma must be positive, got {min_snr_gamma}.")
+    self.min_snr_gamma = min_snr_gamma
     self.timestep_power = timestep_power
     """Exponent of the training timestep distribution (1 is uniform)."""
 

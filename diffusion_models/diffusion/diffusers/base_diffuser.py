@@ -56,6 +56,27 @@ class BaseDiffuser(abc.ABC):
     self.prediction_type: PredictionType = PredictionType(prediction_type)
     """What the model predicts: the noise (epsilon) or the velocity (v)."""
 
+  min_snr_gamma: Optional[float] = None
+  """The Min-SNR clamp; ``None`` disables loss weighting."""
+
+  def loss_weights(self, timesteps: torch.Tensor) -> Optional[torch.Tensor]:
+    """The Min-SNR loss weight of each sample (arXiv:2303.09556).
+
+    Args:
+      timesteps: The training timesteps ``(B,)``.
+
+    Returns:
+      The weights ``(B,)``, or ``None`` without a weighting.
+    """
+    if self.min_snr_gamma is None:
+      return None
+    alpha_bar = self._alpha_bar(timesteps, 1).float()
+    clamped = self.min_snr_gamma * (1 - alpha_bar)
+    if self.prediction_type == PredictionType.Epsilon:
+      # At zero terminal SNR the ratio is infinite, so the weight is 1.
+      return (clamped / alpha_bar).clamp(max=1.0)
+    return torch.minimum(alpha_bar, clamped)
+
   def _alpha_bar(self, timesteps: torch.Tensor, ndim: int = 4) -> torch.Tensor:
     alpha_bar = self.beta_scheduler.alpha_bars.gather(dim=0, index=timesteps)
     return alpha_bar.reshape((-1, *((1,) * (ndim - 1))))
