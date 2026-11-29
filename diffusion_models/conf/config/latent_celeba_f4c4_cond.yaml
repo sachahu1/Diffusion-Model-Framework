@@ -1,0 +1,20 @@
+# @package _global_
+# latent_celeba_f4c4 conditioned on the 40 CelebA attributes.
+defaults:
+  - latent_celeba_f4c4
+  - _self_
+
+model:
+  num_attributes: 40
+
+conditioning:
+  _target_: diffusion_models.diffusion.conditioning.AttributeConditioning
+  uncond_prob: 0.1
+  guidance_scale: 2.0
+
+training:
+  training_name: latent_celeba_f4c4_cond
+  lr_schedule: cosine
+
+evaluation:
+  fid_rate: 5
