@@ -45,16 +45,28 @@ class BaseDiffusionModel(nn.Module, abc.ABC):
     """
     return self.diffuser.diffuse_batch(images=images)
 
-  def denoise(self, images: torch.Tensor) -> List[torch.Tensor]:
+  def denoise(
+    self,
+    images: torch.Tensor,
+    labels: Optional[torch.Tensor] = None,
+    guidance_scale: float = 1.0,
+  ) -> List[torch.Tensor]:
     """Denoise a batch of images.
 
     Args:
       images: A tensor containing a batch of images to denoise.
+      labels: The condition of each image, for a conditional model.
+      guidance_scale: The classifier-free guidance scale (``1`` is none).
 
     Returns:
       A list of tensors containing a batch of denoised images.
     """
-    return self.diffuser.denoise_batch(images=images, model=self)
+    return self.diffuser.denoise_batch(
+      images=images,
+      model=self,
+      labels=labels,
+      guidance_scale=guidance_scale,
+    )
 
   @abc.abstractmethod
   def forward(
