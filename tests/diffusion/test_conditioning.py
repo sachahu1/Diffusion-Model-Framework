@@ -176,3 +176,117 @@ def test_trainer_checks_the_model_matches_the_conditioning(tmp_path):
       output_directory=tmp_path,
       conditioning=AttributeConditioning(),
     )
+
+
+def _conditional_checkpoint(path):
+  from omegaconf import OmegaConf
+
+  from diffusion_models.diffusion.schemas import (
+    BetaSchedulerConfiguration,
+    Checkpoint,
+  )
+
+  scheduler = LinearBetaScheduler()
+  model = SmallAttentionUnet(
+    diffuser=DdimDiffuser(scheduler, number_of_steps=2, clip_value=1.0),
+    image_channels=3,
+    base_channels=32,
+    channel_multipliers=(1, 2),
+    num_res_blocks=1,
+    num_groups=8,
+    num_attributes=40,
+  )
+  configuration = {
+    "image_size": 8,
+    "image_channels": 3,
+    "reverse_image_size": 8,
+    "model": {
+      "_target_": "diffusion_models.diffusion.models.SmallAttentionUnet.SmallAttentionUnet",
+      "_convert_": "all",
+      "diffuser": {
+        "_target_": "diffusion_models.diffusion.diffusers.ddimm_diffuser.DdimDiffuser",
+        "beta_scheduler": {
+          "_target_": "diffusion_models.diffusion.diffusers.beta_schedulers.LinearBetaScheduler"
+        },
+        "number_of_steps": 2,
+        "clip_value": 1.0,
+      },
+      "image_channels": 3,
+      "base_channels": 32,
+      "channel_multipliers": [1, 2],
+      "num_res_blocks": 1,
+      "num_groups": 8,
+      "num_attributes": 40,
+    },
+    "conditioning": {
+      "_target_": "diffusion_models.diffusion.conditioning.AttributeConditioning",
+      "guidance_scale": 2.0,
+    },
+  }
+  Checkpoint(
+    epoch=1,
+    model_state_dict=model.state_dict(),
+    optimizer_state_dict={},
+    beta_scheduler_config=BetaSchedulerConfiguration(
+      steps=scheduler.steps,
+      betas=scheduler.betas,
+      alpha_bars=scheduler.alpha_bars,
+    ),
+    config_yaml=OmegaConf.to_yaml(OmegaConf.create(configuration)),
+  ).to_file(path)
+  return path
+
+
+def test_images_are_generated_from_typed_attributes(tmp_path):
+  from diffusion_models.diffusion.inference import generate_from_checkpoint
+
+  checkpoint = _conditional_checkpoint(tmp_path / "model.pt")
+  generate_from_checkpoint(
+    checkpoint,
+    output_directory=tmp_path / "out",
+    number_of_images=2,
+    device="cpu",
+    seed=0,
+    attributes="glasses, blond, man",
+    guidance_scale=3.0,
+  )
+  assert (tmp_path / "out" / "generated.png").exists()
+  options = (tmp_path / "out" / "options.yaml").read_text()
+  assert "glasses, blond, man" in options and "guidance_scale: 3.0" in options
+
+  # Without a guidance scale, the model's own is used.
+  generate_from_checkpoint(
+    checkpoint,
+    output_directory=tmp_path / "default",
+    number_of_images=1,
+    device="cpu",
+    attributes="woman",
+  )
+  assert "guidance_scale: 2.0" in (tmp_path / "default" / "options.yaml").read_text()
+
+  with pytest.raises(ValueError, match="Unknown attribute"):
+    generate_from_checkpoint(
+      checkpoint,
+      output_directory=tmp_path / "bad",
+      device="cpu",
+      attributes="wings",
+    )
+  with pytest.raises(ValueError, match="only applies together"):
+    generate_from_checkpoint(
+      checkpoint,
+      output_directory=tmp_path / "bad",
+      device="cpu",
+      guidance_scale=3.0,
+    )
+
+
+def test_the_infer_command_accepts_attributes():
+  from diffusion_models.cli import _simple_infer_options
+
+  assert _simple_infer_options(
+    ("checkpoint=a.pt", "attributes=glasses, no beard", "guidance_scale=3")
+  ) == {
+    "checkpoint": "a.pt",
+    "attributes": "glasses, no beard",
+    "guidance_scale": 3.0,
+  }

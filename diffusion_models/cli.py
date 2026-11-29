@@ -244,6 +244,8 @@ _SIMPLE_INFER_OPTIONS = {
   "save_gif": lambda value: value.lower() in ("true", "1", "yes"),
   "device": str,
   "seed": int,
+  "attributes": str,
+  "guidance_scale": float,
 }
 
 
@@ -278,7 +280,8 @@ def infer(config_directories: Tuple[pathlib.Path, ...], overrides) -> None:
   `use_ema=false`, `device=cpu`. Pass `--help` to list the config groups.
 
   With only the simple options (`checkpoint`, `number_of_images`, `steps`,
-  `eta`, `use_ema`, `save_gif`, `device`, `seed`), the model, latent size and
+  `eta`, `use_ema`, `save_gif`, `device`, `seed`, `attributes`,
+  `guidance_scale`), the model, latent size and
   autoencoder are rebuilt from the config stored in the checkpoint, as
   `diffusion-models fid` does. Any other override composes the model from the
   hydra configs, as before.
