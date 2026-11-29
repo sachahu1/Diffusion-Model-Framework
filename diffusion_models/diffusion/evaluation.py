@@ -27,6 +27,8 @@ def evaluate_checkpoint(
   num_workers: int = 4,
   clip: bool = True,
   eta: Optional[float] = None,
+  conditional: bool = False,
+  guidance_scale: float = 1.0,
 ) -> Dict[str, float]:
   """Compute FID/KID of a checkpoint produced by ``diffusion-models train diffuser``.
 
@@ -52,6 +54,8 @@ def evaluate_checkpoint(
     clip: Clamp samples to the diffuser's ``clip_value`` after every step.
       Turn it off to score a latent diffusion checkpoint trained before the
       preset disabled it: latents are unbounded and clamping crushes them.
+    conditional: Condition samples on the attributes of the real images.
+    guidance_scale: The classifier-free guidance scale of ``conditional``.
 
   Returns:
     The ``FID`` (and ``KID``) scores.
@@ -126,5 +130,24 @@ def evaluate_checkpoint(
         normalization.denormalize(samples.float())
       ).clamp(-1, 1)
 
+  conditions = None
+  if conditional:
+    conditioning_configuration = configuration.get(
+      "conditioning"  # ty: ignore[invalid-argument-type]
+    )
+    if conditioning_configuration is None:
+      raise ValueError("This checkpoint is not a conditional model.")
+    conditions = instantiate(conditioning_configuration).encode(
+      evaluator.real_labels()
+    )
+  elif guidance_scale != 1.0:
+    raise ValueError("guidance_scale only applies with conditional=True.")
+
   with torch.no_grad():
-    return evaluator.evaluate(model, noise_shape=noise_shape, decode=decode)
+    return evaluator.evaluate(
+      model,
+      noise_shape=noise_shape,
+      decode=decode,
+      conditions=conditions,
+      guidance_scale=guidance_scale,
+    )

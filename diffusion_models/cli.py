@@ -401,8 +401,32 @@ def encode(checkpoint, output, batch_size, flip, device, ema, num_workers):
   help="Clamp samples to the diffuser's clip value after each step. "
   "Latent diffusion needs --no-clip (the preset trains with it off).",
 )
+@click.option(
+  "--conditional/--unconditional",
+  default=False,
+  show_default=True,
+  help="Condition samples on the attributes of the real images.",
+)
+@click.option(
+  "--guidance-scale",
+  type=float,
+  default=1.0,
+  show_default=True,
+  help="Classifier-free guidance of --conditional (1: none).",
+)
 def fid(
-  checkpoint, samples, batch_size, steps, eta, device, ema, kid, seed, clip
+  checkpoint,
+  samples,
+  batch_size,
+  steps,
+  eta,
+  device,
+  ema,
+  kid,
+  seed,
+  clip,
+  conditional,
+  guidance_scale,
 ) -> None:
   """Compute FID (and KID) of a training CHECKPOINT.
 
@@ -428,6 +452,8 @@ def fid(
     seed=seed,
     clip=clip,
     eta=eta,
+    conditional=conditional,
+    guidance_scale=guidance_scale,
   )
   for name, value in metrics.items():
     click.echo(f"{name}: {value:.4f}")

@@ -331,3 +331,48 @@ def test_evaluation_shows_one_bar_over_samples_not_one_per_batch(capsys):
   error = capsys.readouterr().err
   assert "Denoising" not in error
   assert "Generated images" in error and "6/6" in error
+
+
+def test_conditions_are_paired_with_the_real_images():
+  seen = []
+
+  class RecordingModel(SmallAttentionUnet):
+    def denoise(self, images, labels=None, guidance_scale=1.0):
+      seen.append((labels.clone(), guidance_scale))
+      return super().denoise(images)
+
+  model = RecordingModel(
+    diffuser=DdimDiffuser(LinearBetaScheduler(), number_of_steps=3),
+    image_channels=3,
+    base_channels=32,
+    channel_multipliers=(1, 2),
+    num_res_blocks=1,
+  )
+  conditions = torch.arange(5.0).reshape(5, 1)
+  fid_module.ImageQualityEvaluator(
+    real_dataset=_dataset(5),
+    number_of_samples=5,
+    batch_size=2,
+    device="cpu",
+    num_workers=0,
+  ).evaluate(model, conditions=conditions, guidance_scale=3.0)
+  assert [labels.flatten().tolist() for labels, _ in seen] == [
+    [0.0, 1.0],
+    [2.0, 3.0],
+    [4.0],
+  ]
+  assert {scale for _, scale in seen} == {3.0}
+
+
+def test_real_labels_come_from_the_attr_tensor_or_the_items():
+  dataset = _dataset(4)
+  evaluator = fid_module.ImageQualityEvaluator(
+    real_dataset=dataset,
+    number_of_samples=3,
+    device="cpu",
+    num_workers=0,
+  )
+  from_items = evaluator.real_labels()
+  assert from_items.shape[0] == 3
+  dataset.attr = torch.arange(8).reshape(4, 2)
+  assert evaluator.real_labels().tolist() == [[0, 1], [2, 3], [4, 5]]
