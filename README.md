@@ -34,6 +34,66 @@ uv sync
 ```
 That's it, the package is installed. Move to the next section to learn how to use this package.
 
+## Conditional generation
+A model trained with a `conditioning` config (preset `latent_celeba_f4c4_cond`)
+generates faces from a list of attributes typed as text:
+```shell
+diffusion-models infer checkpoint=<final.pt> attributes="glasses, blond, man, no beard" \
+  guidance_scale=3 eta=1.0 steps=100 number_of_images=16 seed=0
+```
+Terms are separated by commas, semicolons or "and". Prefix a term with `no`, `not`,
+`without` or `non-` to ask for its absence (`no glasses`). Attributes you leave out
+stay free. A term is either one of the words below or the exact name of a CelebA
+attribute (case and `_` vs space do not matter). A misspelt term suggests the
+closest ones, and a contradiction (`glasses, no glasses`) is an error.
+
+| Attribute (CelebA name) | Everyday words that select it |
+| --- | --- |
+| `5_o_Clock_Shadow` | `stubble`, `shadow` |
+| `Arched_Eyebrows` | — |
+| `Attractive` | `attractive` |
+| `Bags_Under_Eyes` | — |
+| `Bald` | `bald` |
+| `Bangs` | `bangs`, `fringe` |
+| `Big_Lips` | — |
+| `Big_Nose` | — |
+| `Black_Hair` | `black hair`, `dark hair` |
+| `Blond_Hair` | `blond`, `blonde`, `blond hair` |
+| `Blurry` | `blurry` |
+| `Brown_Hair` | `brunette`, `brown hair` |
+| `Bushy_Eyebrows` | — |
+| `Chubby` | `chubby` |
+| `Double_Chin` | — |
+| `Eyeglasses` | `glasses`, `spectacles` |
+| `Goatee` | `goatee` |
+| `Gray_Hair` | `gray hair`, `grey hair`, `gray`, `grey` |
+| `Heavy_Makeup` | `makeup` |
+| `High_Cheekbones` | — |
+| `Male` | `man`, `men`, `boy`, `male`, `woman (absent)`, `women (absent)`, `girl (absent)`, `female (absent)`, `lady (absent)` |
+| `Mouth_Slightly_Open` | `open mouth` |
+| `Mustache` | `mustache`, `moustache` |
+| `Narrow_Eyes` | — |
+| `No_Beard` | `beard (absent)`, `bearded (absent)`, `clean shaven`, `shaved` |
+| `Oval_Face` | — |
+| `Pale_Skin` | `pale` |
+| `Pointy_Nose` | — |
+| `Receding_Hairline` | — |
+| `Rosy_Cheeks` | — |
+| `Sideburns` | `sideburns` |
+| `Smiling` | `smile`, `smiling` |
+| `Straight_Hair` | `straight`, `straight hair` |
+| `Wavy_Hair` | `wavy`, `wavy hair` |
+| `Wearing_Earrings` | `earrings` |
+| `Wearing_Hat` | `hat` |
+| `Wearing_Lipstick` | `lipstick` |
+| `Wearing_Necklace` | `necklace` |
+| `Wearing_Necktie` | `tie`, `necktie` |
+| `Young` | `young`, `old (absent)`, `elderly (absent)` |
+
+"Absent" words select the opposite: `woman` is "not `Male`". `No_Beard` is a CelebA
+attribute that is set when the face has no beard, so `no beard` selects it and `beard`
+asks for its absence. The full list is `diffusion_models.diffusion.conditioning.CELEBA_ATTRIBUTES`.
+
 ## Building from source
 ### Installing uv
 This tool uses [uv](https://docs.astral.sh/uv/). If you already have uv installed,

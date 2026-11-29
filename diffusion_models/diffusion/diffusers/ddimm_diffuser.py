@@ -55,6 +55,7 @@ class DdimDiffuser(BaseDiffuser):
     clip_value: Optional[float] = 1.0,
     eta: float = 0.0,
     timestep_power: float = 1.0,
+    min_snr_gamma: Optional[float] = None,
   ):
     """Initializes the class instance.
 
@@ -72,6 +73,7 @@ class DdimDiffuser(BaseDiffuser):
         with ``u`` uniform, so ``1`` is uniform and ``2`` favours low noise
         (density proportional to ``1/sqrt(t)``). The weak latent directions only
         become visible at low noise, where uniform sampling spends few steps.
+      min_snr_gamma: The Min-SNR loss weighting clamp, usually ``5``.
 
     """
     super().__init__(beta_scheduler, prediction_type, clip_value)
@@ -82,6 +84,9 @@ class DdimDiffuser(BaseDiffuser):
       raise ValueError(
         f"timestep_power must be positive, got {timestep_power}."
       )
+    if min_snr_gamma is not None and min_snr_gamma <= 0:
+      raise ValueError(f"min_snr_gamma must be positive, got {min_snr_gamma}.")
+    self.min_snr_gamma = min_snr_gamma
     self.timestep_power = timestep_power
     """Exponent of the training timestep distribution (1 is uniform)."""
 
@@ -249,6 +254,8 @@ class DdimDiffuser(BaseDiffuser):
     model: torch.nn.Module,
     timestep: Timestep,
     eta: Optional[float] = None,
+    labels: Optional[torch.Tensor] = None,
+    guidance_scale: float = 1.0,
   ) -> torch.Tensor:
     # Stepping by hand passes no eta: use the diffuser's own.
     if eta is None:
@@ -256,7 +263,9 @@ class DdimDiffuser(BaseDiffuser):
     current_timestep = timestep.current
     previous_timestep = timestep.previous
 
-    output = model(images, current_timestep)
+    output = self.predict(
+      model, images, current_timestep, labels, guidance_scale
+    )
     epsilon_theta, x0_theta = self.to_epsilon_and_x0(
       output, images, current_timestep
     )
@@ -299,6 +308,8 @@ class DdimDiffuser(BaseDiffuser):
     self,
     images: torch.Tensor,
     model: "BaseDiffusionModel",
+    labels: Optional[torch.Tensor] = None,
+    guidance_scale: float = 1.0,
   ) -> List[torch.Tensor]:
     """Denoise a batch of images.
 
@@ -307,6 +318,8 @@ class DdimDiffuser(BaseDiffuser):
     Args:
       images: A batch of noisy images.
       model: The model to be used for denoising.
+      labels: The condition of each image, for a conditional model.
+      guidance_scale: The classifier-free guidance scale, see :meth:`predict`.
 
     Returns:
       A list of tensors containing a batch of denoised images.
@@ -322,6 +335,8 @@ class DdimDiffuser(BaseDiffuser):
         model=model,
         timestep=timestep,
         eta=self.eta,
+        labels=labels,
+        guidance_scale=guidance_scale,
       )
       images = self.clip(images)
       denoised_images.append(images)

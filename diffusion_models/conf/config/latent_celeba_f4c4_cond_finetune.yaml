@@ -1,0 +1,13 @@
+# @package _global_
+# Warm restart of a latent_celeba_f4c4_cond run for 20 more epochs.
+defaults:
+  - latent_celeba_f4c4_cond
+  - _self_
+
+resume_from: ???  # the final.pt (or another checkpoint) of the cond run
+
+training:
+  training_name: latent_celeba_f4c4_cond_finetune
+  number_of_epochs: 60
+  lr_schedule: cosine
+  lr_schedule_start_epoch: 40

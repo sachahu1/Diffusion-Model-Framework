@@ -56,6 +56,27 @@ class BaseDiffuser(abc.ABC):
     self.prediction_type: PredictionType = PredictionType(prediction_type)
     """What the model predicts: the noise (epsilon) or the velocity (v)."""
 
+  min_snr_gamma: Optional[float] = None
+  """The Min-SNR clamp; ``None`` disables loss weighting."""
+
+  def loss_weights(self, timesteps: torch.Tensor) -> Optional[torch.Tensor]:
+    """The Min-SNR loss weight of each sample (arXiv:2303.09556).
+
+    Args:
+      timesteps: The training timesteps ``(B,)``.
+
+    Returns:
+      The weights ``(B,)``, or ``None`` without a weighting.
+    """
+    if self.min_snr_gamma is None:
+      return None
+    alpha_bar = self._alpha_bar(timesteps, 1).float()
+    clamped = self.min_snr_gamma * (1 - alpha_bar)
+    if self.prediction_type == PredictionType.Epsilon:
+      # At zero terminal SNR the ratio is infinite, so the weight is 1.
+      return (clamped / alpha_bar).clamp(max=1.0)
+    return torch.minimum(alpha_bar, clamped)
+
   def _alpha_bar(self, timesteps: torch.Tensor, ndim: int = 4) -> torch.Tensor:
     alpha_bar = self.beta_scheduler.alpha_bars.gather(dim=0, index=timesteps)
     return alpha_bar.reshape((-1, *((1,) * (ndim - 1))))
@@ -123,6 +144,8 @@ class BaseDiffuser(abc.ABC):
     model: torch.nn.Module,
     timestep: Timestep,
     eta: Optional[float] = None,
+    labels: Optional[torch.Tensor] = None,
+    guidance_scale: float = 1.0,
   ) -> torch.Tensor:
     """Denoise a batch of images by a single step.
 
@@ -136,6 +159,8 @@ class BaseDiffuser(abc.ABC):
       timestep: The current and previous timesteps.
       eta: The sampling stochasticity for this step, for diffusers that have
         one. ``None`` uses the diffuser's own setting.
+      labels: The condition of each image, for a conditional model.
+      guidance_scale: The classifier-free guidance scale, see :meth:`predict`.
 
     Returns:
       The images, denoised by one step.
@@ -162,18 +187,52 @@ class BaseDiffuser(abc.ABC):
 
   @abc.abstractmethod
   def denoise_batch(
-    self, images: torch.Tensor, model: "BaseDiffusionModel"
+    self,
+    images: torch.Tensor,
+    model: "BaseDiffusionModel",
+    labels: Optional[torch.Tensor] = None,
+    guidance_scale: float = 1.0,
   ) -> List[torch.Tensor]:
     """Denoise a batch of images.
 
     Args:
       images: A tensor containing a batch of images to denoise.
       model: The model to be used for denoising.
+      labels: The condition of each image, for a conditional model.
+      guidance_scale: The classifier-free guidance scale, see :meth:`predict`.
 
     Returns:
       A list of tensors containing a batch of denoised images.
     """
     raise NotImplementedError()
+
+  @staticmethod
+  def predict(
+    model: torch.nn.Module,
+    images: torch.Tensor,
+    timesteps: torch.Tensor,
+    labels: Optional[torch.Tensor] = None,
+    guidance_scale: float = 1.0,
+  ) -> torch.Tensor:
+    """The model output, with classifier-free guidance.
+
+    Args:
+      model: The diffusion model.
+      images: The noisy images.
+      timesteps: The timestep of each image.
+      labels: The condition of each image, if any.
+      guidance_scale: ``1`` is plain conditional sampling.
+    """
+    if labels is None:
+      return model(images, timesteps)
+    if guidance_scale == 1.0:
+      return model(images, timesteps, labels)
+    conditional, unconditional = model(
+      torch.cat((images, images)),
+      torch.cat((timesteps, timesteps)),
+      torch.cat((labels, torch.zeros_like(labels))),
+    ).chunk(2)
+    return unconditional + guidance_scale * (conditional - unconditional)
 
   def clip(self, images: torch.Tensor) -> torch.Tensor:
     """Clamp ``images`` to the configured bound (a no-op without one)."""

@@ -244,6 +244,8 @@ _SIMPLE_INFER_OPTIONS = {
   "save_gif": lambda value: value.lower() in ("true", "1", "yes"),
   "device": str,
   "seed": int,
+  "attributes": str,
+  "guidance_scale": float,
 }
 
 
@@ -278,7 +280,8 @@ def infer(config_directories: Tuple[pathlib.Path, ...], overrides) -> None:
   `use_ema=false`, `device=cpu`. Pass `--help` to list the config groups.
 
   With only the simple options (`checkpoint`, `number_of_images`, `steps`,
-  `eta`, `use_ema`, `save_gif`, `device`, `seed`), the model, latent size and
+  `eta`, `use_ema`, `save_gif`, `device`, `seed`, `attributes`,
+  `guidance_scale`), the model, latent size and
   autoencoder are rebuilt from the config stored in the checkpoint, as
   `diffusion-models fid` does. Any other override composes the model from the
   hydra configs, as before.
@@ -398,8 +401,32 @@ def encode(checkpoint, output, batch_size, flip, device, ema, num_workers):
   help="Clamp samples to the diffuser's clip value after each step. "
   "Latent diffusion needs --no-clip (the preset trains with it off).",
 )
+@click.option(
+  "--conditional/--unconditional",
+  default=False,
+  show_default=True,
+  help="Condition samples on the attributes of the real images.",
+)
+@click.option(
+  "--guidance-scale",
+  type=float,
+  default=1.0,
+  show_default=True,
+  help="Classifier-free guidance of --conditional (1: none).",
+)
 def fid(
-  checkpoint, samples, batch_size, steps, eta, device, ema, kid, seed, clip
+  checkpoint,
+  samples,
+  batch_size,
+  steps,
+  eta,
+  device,
+  ema,
+  kid,
+  seed,
+  clip,
+  conditional,
+  guidance_scale,
 ) -> None:
   """Compute FID (and KID) of a training CHECKPOINT.
 
@@ -425,6 +452,8 @@ def fid(
     seed=seed,
     clip=clip,
     eta=eta,
+    conditional=conditional,
+    guidance_scale=guidance_scale,
   )
   for name, value in metrics.items():
     click.echo(f"{name}: {value:.4f}")

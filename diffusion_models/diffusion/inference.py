@@ -49,6 +49,8 @@ def infer(
   autoencoder: Optional[BaseAutoencoder] = None,
   eval_image_channels: int = 3,
   output_directory: Optional[pathlib.Path] = None,
+  labels: Optional[torch.Tensor] = None,
+  guidance_scale: float = 1.0,
 ) -> None:
   """Instantiated by hydra-zen from the config, then run."""
   if output_directory is None:
@@ -103,11 +105,19 @@ def infer(
   )
   if save_gif:
     gif_path = output_directory / "generated.gif"
-    inference.generate(number_of_images, save_gif=True, gif_path=str(gif_path))
+    inference.generate(
+      number_of_images,
+      save_gif=True,
+      gif_path=str(gif_path),
+      labels=labels,
+      guidance_scale=guidance_scale,
+    )
     print(f"Saved {gif_path}")
   else:
     image_path = output_directory / "generated.png"
-    image = inference.generate(number_of_images)
+    image = inference.generate(
+      number_of_images, labels=labels, guidance_scale=guidance_scale
+    )
     assert image is not None
     image.save(image_path)
     print(f"Saved {image_path}")
@@ -123,6 +133,8 @@ def generate_from_checkpoint(
   save_gif: bool = False,
   device: str = "cuda",
   seed: Optional[int] = None,
+  attributes: Optional[str] = None,
+  guidance_scale: Optional[float] = None,
 ) -> None:
   """Generate images from a checkpoint, rebuilding everything from its config.
 
@@ -140,10 +152,12 @@ def generate_from_checkpoint(
     save_gif: Save the denoising process as a GIF instead of a picture.
     device: The device to run on.
     seed: Seeds the sampling noise when given.
+    attributes: Free text such as ``"glasses, blond, no beard"``.
+    guidance_scale: Defaults to the model's training value.
 
   Raises:
-    ValueError: If the checkpoint has no embedded config, or the diffuser has
-      no ``eta`` to override.
+    ValueError: If the checkpoint has no config, or an option does not
+      apply to the model.
   """
   weights = Checkpoint.from_file(
     str(checkpoint), map_location="cpu", load_optimizer=False
@@ -167,6 +181,21 @@ def generate_from_checkpoint(
     ):
       raise ValueError("A latent checkpoint's config needs an autoencoder.")
     autoencoder = instantiate(configuration.autoencoder)
+  labels = None
+  conditioning_configuration = configuration.get(
+    "conditioning"  # ty: ignore[invalid-argument-type]
+  )
+  if attributes is not None:
+    if conditioning_configuration is None:
+      raise ValueError(
+        "This checkpoint is not conditional, so it has no attributes."
+      )
+    conditioning = instantiate(conditioning_configuration)
+    labels = conditioning.parse(attributes)
+    if guidance_scale is None:
+      guidance_scale = conditioning.guidance_scale
+  elif guidance_scale is not None:
+    raise ValueError("guidance_scale only applies together with attributes.")
   if seed is not None:
     torch.manual_seed(seed)
 
@@ -185,6 +214,8 @@ def generate_from_checkpoint(
           "save_gif": save_gif,
           "device": device,
           "seed": seed,
+          "attributes": attributes,
+          "guidance_scale": guidance_scale,
         }
       )
     )
@@ -218,6 +249,8 @@ def generate_from_checkpoint(
         "eval_image_channels", 3  # ty: ignore[invalid-argument-type]
       ),
       output_directory=output_directory,
+      labels=labels,
+      guidance_scale=guidance_scale if guidance_scale is not None else 1.0,
     )
     logging.info(f"Saved the images to {output_directory}.")
   finally:

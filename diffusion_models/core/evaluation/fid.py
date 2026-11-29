@@ -153,12 +153,27 @@ class ImageQualityEvaluator:
       self.kid.reset()
     return metrics
 
+  def real_labels(self) -> torch.Tensor:
+    """The labels of the compared real images, ``(N, ...)``."""
+    attributes = getattr(self.real_dataset, "attr", None)
+    if attributes is not None:
+      return torch.as_tensor(attributes[: self.number_of_samples])
+    logging.info("Reading the labels of the real images one by one.")
+    return torch.stack(
+      [
+        torch.as_tensor(self.real_dataset[i][1])
+        for i in range(self.number_of_samples)
+      ]
+    )
+
   @torch.no_grad()
   def evaluate(
     self,
     model: nn.Module,
     noise_shape: Optional[Sequence[int]] = None,
     decode: Optional[Callable[[torch.Tensor], torch.Tensor]] = None,
+    conditions: Optional[torch.Tensor] = None,
+    guidance_scale: float = 1.0,
   ) -> Dict[str, float]:
     """Sample images from a diffusion model and score them.
 
@@ -172,6 +187,8 @@ class ImageQualityEvaluator:
         real images. A latent diffusion model samples smaller latents.
       decode: Maps the final samples to images in ``[-1, 1]``, e.g. the
         decoder of a latent diffusion model.
+      conditions: One condition per sample ``(N, ...)``, or ``None``.
+      guidance_scale: The classifier-free guidance scale.
 
     Returns:
       A dictionary with ``"FID"`` and, when enabled, ``"KID"`` and
@@ -186,7 +203,14 @@ class ImageQualityEvaluator:
         (count, *shape), device=self.device, generator=generator
       )
       # The last step is the fully denoised image.
-      samples = model.denoise(noise)[-1]
+      if conditions is None:
+        samples = model.denoise(noise)[-1]
+      else:
+        samples = model.denoise(
+          noise,
+          labels=conditions[start : start + count].to(self.device),
+          guidance_scale=guidance_scale,
+        )[-1]
       return decode(samples) if decode is not None else samples
 
     was_training = model.training

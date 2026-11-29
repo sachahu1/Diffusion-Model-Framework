@@ -9,6 +9,7 @@ from diffusion_models.diffusion.models.base_diffusion_model import (
   BaseDiffusionModel,
 )
 from diffusion_models.core.modules import (
+  AttributeEmbedding,
   Downsample,
   ResidualBlock,
   SelfAttention2d,
@@ -40,6 +41,7 @@ class SmallAttentionUnet(BaseDiffusionModel):
     attention_levels: int = 2,
     num_groups: int = 32,
     dropout: float = 0.0,
+    num_attributes: Optional[int] = None,
   ):
     """A small DDPM-style Unet with GroupNorm and low-resolution attention.
 
@@ -60,6 +62,7 @@ class SmallAttentionUnet(BaseDiffusionModel):
         bottleneck) which get self-attention.
       num_groups: The number of GroupNorm groups.
       dropout: The dropout probability inside residual blocks.
+      num_attributes: The condition length; ``None`` is unconditional.
     """
     super().__init__(diffuser=diffuser)
     channels = [base_channels * m for m in channel_multipliers]
@@ -87,6 +90,19 @@ class SmallAttentionUnet(BaseDiffusionModel):
       nn.SiLU(),
       nn.Linear(time_emb_dim, time_emb_dim),
     )
+    self.num_attributes = num_attributes
+    """The length of the condition, ``None`` for an unconditional model."""
+    self.label_mlp: Optional[nn.Module] = None
+    if num_attributes is not None:
+      output = nn.Linear(time_emb_dim, time_emb_dim)
+      # Start as the unconditional model: the condition fades in with training.
+      nn.init.zeros_(output.weight)
+      nn.init.zeros_(output.bias)
+      self.label_mlp = nn.Sequential(
+        AttributeEmbedding(num_attributes, time_emb_dim),
+        nn.SiLU(),
+        output,
+      )
     self.conv_in = nn.Conv2d(image_channels, base_channels, 3, padding=1)
 
     self.down_stages = nn.ModuleList()
@@ -129,6 +145,16 @@ class SmallAttentionUnet(BaseDiffusionModel):
     labels: Optional[torch.Tensor] = None,
   ) -> torch.Tensor:
     t = self.time_mlp(timestep)
+    if self.label_mlp is not None:
+      if labels is None:  # no condition is the null condition of training
+        assert self.num_attributes is not None
+        labels = x.new_zeros(x.shape[0], self.num_attributes)
+      t = t + self.label_mlp(labels)
+    elif labels is not None:
+      raise ValueError(
+        "This model is unconditional: build it with `num_attributes` to "
+        "pass labels."
+      )
     x = self.conv_in(x)
     skips = [x]
 
